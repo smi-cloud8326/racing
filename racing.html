@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>像素赛车 - 三条跑道版</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            background: #111;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: Arial, sans-serif;
+            touch-action: none;
+        }
+
+        .game-wrapper {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            width: 100%;
+            max-width: 1024px;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: auto;
+            aspect-ratio: 1024 / 768;
+            background: #333;
+            border: 2px solid #555;
+            border-radius: 8px;
+            touch-action: none;
+        }
+
+        .touch-controls {
+            display: flex;
+            width: 100%;
+            max-width: 1024px;
+            margin-top: 12px;
+            gap: 8px;
+            touch-action: none;
+        }
+
+        .touch-btn {
+            flex: 1;
+            padding: 18px 0;
+            font-size: 22px;
+            font-weight: bold;
+            border: none;
+            border-radius: 10px;
+            cursor: pointer;
+            touch-action: none;
+            transition: background 0.1s;
+        }
+
+        .touch-btn-left {
+            background: rgba(0, 100, 255, 0.7);
+            color: white;
+        }
+        .touch-btn-left:active {
+            background: rgba(0, 80, 220, 0.9);
+        }
+
+        .touch-btn-right {
+            background: rgba(0, 100, 255, 0.7);
+            color: white;
+        }
+        .touch-btn-right:active {
+            background: rgba(0, 80, 220, 0.9);
+        }
+
+        @media (pointer: fine) {
+            .touch-controls {
+                display: none;
+            }
+        }
+
+        .mobile-hint {
+            color: #888;
+            font-size: 14px;
+            margin-top: 8px;
+            text-align: center;
+        }
+
+        @media (pointer: coarse) {
+            .mobile-hint {
+                display: block;
+            }
+        }
+        @media (pointer: fine) {
+            .mobile-hint {
+                display: none;
+            }
+        }
+    </style>
+</head>
+<body>
+
+<div class="game-wrapper">
+    <canvas id="gameCanvas" width="1024" height="768"></canvas>
+    <div class="touch-controls" id="touchControls">
+        <button class="touch-btn touch-btn-left" id="btnLeft">← 左移</button>
+        <button class="touch-btn touch-btn-right" id="btnRight">右移 →</button>
+    </div>
+    <div class="mobile-hint">点击按钮或左右滑动屏幕切换车道</div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    // ---------- 游戏常量 ----------
+    const W = 1024;
+    const H = 768;
+    const LANE_COUNT = 3;
+    const LANE_WIDTH = 200;
+    const MARGIN = (W - LANE_COUNT * LANE_WIDTH) / 4;
+    const LANE_START_X = [];
+    const LANE_CENTER_X = [];
+    for (let i = 0; i < LANE_COUNT; i++) {
+        LANE_START_X.push(MARGIN + i * (LANE_WIDTH + MARGIN));
+        LANE_CENTER_X.push(LANE_START_X[i] + LANE_WIDTH / 2);
+    }
+
+    const PLAYER_WIDTH = 50;
+    const PLAYER_HEIGHT = 80;
+    const PLAYER_Y = H - PLAYER_HEIGHT - 60;
+    const OBSTACLE_SIZE = 45;
+    const OBSTACLE_SPEED = 6;
+
+    // ---------- 游戏状态 ----------
+    let player = { lane: 1 };
+    let obstacles = [];
+    let score = 0;
+    let gameOver = false;
+    let frameCount = 0;
+    const SPAWN_INTERVAL = 50;
+
+    // ---------- 输入状态 ----------
+    let leftPressed = false;
+    let rightPressed = false;
+
+    // ---------- 重置游戏 ----------
+    function resetGame() {
+        player = { lane: 1 };
+        obstacles = [];
+        score = 0;
+        gameOver = false;
+        frameCount = 0;
+        leftPressed = false;
+        rightPressed = false;
+    }
+
+    // ---------- 生成障碍物 ----------
+    function spawnObstacle() {
+        if (obstacles.length >= 2) return;
+        const lane = Math.floor(Math.random() * LANE_COUNT);
+        obstacles.push({
+            lane: lane,
+            y: -OBSTACLE_SIZE,
+            passed: false
+        });
+    }
+
+    // ---------- 更新游戏 ----------
+    function update() {
+        if (gameOver) return;
+
+        // 处理输入切换车道
+        if (leftPressed && player.lane > 0) {
+            player.lane--;
+            leftPressed = false;
+        }
+        if (rightPressed && player.lane < LANE_COUNT - 1) {
+            player.lane++;
+            rightPressed = false;
+        }
+
+        // 生成障碍物
+        frameCount++;
+        if (frameCount >= SPAWN_INTERVAL) {
+            frameCount = 0;
+            spawnObstacle();
+        }
+
+        // 更新障碍物
+        for (let i = obstacles.length - 1; i >= 0; i--) {
+            const obs = obstacles[i];
+            obs.y += OBSTACLE_SPEED;
+
+            // 计分
+            if (!obs.passed && obs.y > PLAYER_Y + PLAYER_HEIGHT) {
+                if (obs.lane === player.lane) {
+                    score++;
+                    obs.passed = true;
+                }
+            }
+
+            // 碰撞检测
+            if (obs.lane === player.lane) {
+                const px = LANE_CENTER_X[player.lane] - PLAYER_WIDTH / 2;
+                const ox = LANE_CENTER_X[obs.lane] - OBSTACLE_SIZE / 2;
+                if (rectCollide(px, PLAYER_Y, PLAYER_WIDTH, PLAYER_HEIGHT,
+                                ox, obs.y, OBSTACLE_SIZE, OBSTACLE_SIZE)) {
+                    gameOver = true;
+                }
+            }
+
+            // 移除超出屏幕的障碍物
+            if (obs.y > H + 50) {
+                obstacles.splice(i, 1);
+            }
+        }
+    }
+
+    function rectCollide(x1, y1, w1, h1, x2, y2, w2, h2) {
+        return x1 < x2 + w2 && x1 + w1 > x2 && y1 < y2 + h2 && y1 + h1 > y2;
+    }
+
+    // ---------- 绘制游戏 ----------
+    function draw() {
+        ctx.clearRect(0, 0, W, H);
+
+        // 背景
+        ctx.fillStyle = '#444';
+        ctx.fillRect(0, 0, W, H);
+
+        // 跑道
+        for (let i = 0; i < LANE_COUNT; i++) {
+            ctx.fillStyle = '#333';
+            ctx.fillRect(LANE_START_X[i], 0, LANE_WIDTH, H);
+
+            // 虚线
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 4;
+            ctx.setLineDash([20, 20]);
+            ctx.beginPath();
+            ctx.moveTo(LANE_START_X[i], 0);
+            ctx.lineTo(LANE_START_X[i], H);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(LANE_START_X[i] + LANE_WIDTH, 0);
+            ctx.lineTo(LANE_START_X[i] + LANE_WIDTH, H);
+            ctx.stroke();
+            ctx.setLineDash([]);
+        }
+
+        // 障碍物
+        for (const obs of obstacles) {
+            const ox = LANE_CENTER_X[obs.lane] - OBSTACLE_SIZE / 2;
+            ctx.fillStyle = '#e33';
+            ctx.fillRect(ox, obs.y, OBSTACLE_SIZE, OBSTACLE_SIZE);
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 3;
+            ctx.strokeRect(ox, obs.y, OBSTACLE_SIZE, OBSTACLE_SIZE);
+            // 画叉
+            ctx.beginPath();
+            ctx.moveTo(ox + 8, obs.y + 8);
+            ctx.lineTo(ox + OBSTACLE_SIZE - 8, obs.y + OBSTACLE_SIZE - 8);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(ox + OBSTACLE_SIZE - 8, obs.y + 8);
+            ctx.lineTo(ox + 8, obs.y + OBSTACLE_SIZE - 8);
+            ctx.stroke();
+        }
+
+        // 玩家赛车
+        const px = LANE_CENTER_X[player.lane] - PLAYER_WIDTH / 2;
+        // 车身
+        ctx.fillStyle = '#05f';
+        ctx.fillRect(px, PLAYER_Y, PLAYER_WIDTH, PLAYER_HEIGHT);
+        // 车顶
+        ctx.fillStyle = '#03a';
+        ctx.fillRect(px + 10, PLAYER_Y + 8, PLAYER_WIDTH - 20, 25);
+        // 挡风玻璃
+        ctx.fillStyle = '#ff0';
+        ctx.fillRect(px + 12, PLAYER_Y + 10, PLAYER_WIDTH - 24, 18);
+        // 车轮
+        ctx.fillStyle = '#000';
+        ctx.fillRect(px - 6, PLAYER_Y + 12, 6, 18);
+        ctx.fillRect(px + PLAYER_WIDTH, PLAYER_Y + 12, 6, 18);
+        ctx.fillRect(px - 6, PLAYER_Y + PLAYER_HEIGHT - 30, 6, 18);
+        ctx.fillRect(px + PLAYER_WIDTH, PLAYER_Y + PLAYER_HEIGHT - 30, 6, 18);
+        // 车灯
+        ctx.fillStyle = '#ff0';
+        ctx.fillRect(px + 5, PLAYER_Y + PLAYER_HEIGHT - 5, 10, 5);
+        ctx.fillRect(px + PLAYER_WIDTH - 15, PLAYER_Y + PLAYER_HEIGHT - 5, 10, 5);
+
+        // 分数
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 32px Arial';
+        ctx.fillText('得分: ' + score, 30, 50);
+
+        // 游戏结束对话框
+        if (gameOver) {
+            ctx.fillStyle = 'rgba(0,0,0,0.75)';
+            ctx.fillRect(0, 0, W, H);
+
+            const dw = 500, dh = 320;
+            const dx = (W - dw) / 2, dy = (H - dh) / 2;
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(dx, dy, dw, dh);
+            ctx.strokeStyle = '#000';
+            ctx.lineWidth = 4;
+            ctx.strokeRect(dx, dy, dw, dh);
+
+            ctx.fillStyle = '#e00';
+            ctx.font = 'bold 60px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText('游戏结束', W / 2, dy + 80);
+
+            ctx.fillStyle = '#000';
+            ctx.font = 'bold 36px Arial';
+            ctx.fillText('本局得分: ' + score, W / 2, dy + 160);
+
+            ctx.font = '24px Arial';
+            ctx.fillStyle = '#555';
+            ctx.fillText('按 Y 键 / 点击"重新开始"', W / 2, dy + 220);
+
+            ctx.fillStyle = '#28a';
+            ctx.font = 'bold 28px Arial';
+            ctx.fillText('重新开始', W / 2, dy + 280);
+        }
+    }
+
+    // ---------- 键盘事件 ----------
+    document.addEventListener('keydown', (e) => {
+        if (gameOver) {
+            if (e.key === 'y' || e.key === 'Y') {
+                resetGame();
+            }
+            return;
+        }
+        if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+            if (player.lane > 0) player.lane--;
+        }
+        if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+            if (player.lane < LANE_COUNT - 1) player.lane++;
+        }
+        e.preventDefault();
+    });
+
+    // ---------- 触摸事件 (按钮) ----------
+    document.getElementById('btnLeft').addEventListener('click', () => {
+        if (gameOver) return;
+        if (player.lane > 0) player.lane--;
+    });
+    document.getElementById('btnRight').addEventListener('click', () => {
+        if (gameOver) return;
+        if (player.lane < LANE_COUNT - 1) player.lane++;
+    });
+
+    // ---------- 触摸滑动控制 (在canvas上左右滑动) ----------
+    let touchStartX = 0;
+    let touchStartY = 0;
+    let isSwiping = false;
+
+    canvas.addEventListener('touchstart', (e) => {
+        const touch = e.touches[0];
+        touchStartX = touch.clientX;
+        touchStartY = touch.clientY;
+        isSwiping = true;
+        e.preventDefault();
+    }, { passive: false });
+
+    canvas.addEventListener('touchmove', (e) => {
+        e.preventDefault();
+    }, { passive: false });
+
+    canvas.addEventListener('touchend', (e) => {
+        if (!isSwiping) return;
+        isSwiping = false;
+        // 检测点击还是滑动 (通过计算距离)
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = W / rect.width;
+        const endX = e.changedTouches[0].clientX;
+        const endY = e.changedTouches[0].clientY;
+        const dx = endX - touchStartX;
+        const dy = endY - touchStartY;
+
+        if (Math.abs(dx) < 30 && Math.abs(dy) < 30) {
+            // 点击处理：点击左半边→左移，右半边→右移
+            const relX = (touchStartX - rect.left) * scaleX;
+            if (relX < W / 2 && player.lane > 0) {
+                player.lane--;
+            } else if (relX >= W / 2 && player.lane < LANE_COUNT - 1) {
+                player.lane++;
+            }
+            // 如果游戏结束，点击"重新开始"区域
+            if (gameOver) {
+                const dx = (W - 500) / 2;
+                const dy = (H - 320) / 2;
+                const btnX1 = dx;
+                const btnX2 = dx + 500;
+                const btnY1 = dy + 250;
+                const btnY2 = dy + 320;
+                const canvasX = (touchStartX - rect.left) * scaleX;
+                const canvasY = (touchStartY - rect.top) * scaleY;
+                if (canvasX >= btnX1 && canvasX <= btnX2 && canvasY >= btnY1 && canvasY <= btnY2) {
+                    resetGame();
+                }
+            }
+        } else if (Math.abs(dx) > Math.abs(dy)) {
+            // 滑动：左滑→左移，右滑→右移
+            if (dx < -30 && player.lane > 0) {
+                player.lane--;
+            } else if (dx > 30 && player.lane < LANE_COUNT - 1) {
+                player.lane++;
+            }
+        }
+        e.preventDefault();
+    }, { passive: false });
+
+    // ---------- 鼠标点击 canvas 模拟触摸 (PC调试) ----------
+    canvas.addEventListener('click', (e) => {
+        if (gameOver) {
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = W / rect.width;
+            const scaleY = H / rect.height;
+            const x = (e.clientX - rect.left) * scaleX;
+            const y = (e.clientY - rect.top) * scaleY;
+            const dx = (W - 500) / 2;
+            const dy = (H - 320) / 2;
+            if (x >= dx && x <= dx + 500 && y >= dy + 250 && y <= dy + 320) {
+                resetGame();
+            }
+            return;
+        }
+        const rect = canvas.getBoundingClientRect();
+        const scaleX = W / rect.width;
+        const x = (e.clientX - rect.left) * scaleX;
+        if (x < W / 2 && player.lane > 0) {
+            player.lane--;
+        } else if (x >= W / 2 && player.lane < LANE_COUNT - 1) {
+            player.lane++;
+        }
+    });
+
+    // ---------- 游戏循环 ----------
+    function gameLoop() {
+        update();
+        draw();
+        requestAnimationFrame(gameLoop);
+    }
+
+    // ---------- 启动 ----------
+    resetGame();
+    gameLoop();
+</script>
+</body>
+</html>
